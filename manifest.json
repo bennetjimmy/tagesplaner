@@ -1,0 +1,13 @@
+{
+  "name": "Tagesplaner",
+  "short_name": "Planer",
+  "description": "Dein persönlicher Tagesplaner mit Journal, Streak & Fokus-Timer",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f7f3ec",
+  "theme_color": "#f1592e",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
