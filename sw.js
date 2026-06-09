@@ -1,4 +1,4 @@
-const CACHE = 'tagesplaner-v1';
+const CACHE = 'tagesplaner-v2';
 const ASSETS = ['./index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e =>
