@@ -1,5 +1,8 @@
-const CACHE = 'tagesplaner-v2';
-const ASSETS = ['./index.html', './manifest.json', './icon.svg'];
+// OneSignal must be first
+try { importScripts("https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js"); } catch(e) {}
+
+const CACHE = 'tagesplaner-v5';
+const ASSETS = ['./index.html', './manifest.json', './icon.svg', './sw.js'];
 
 self.addEventListener('install', e =>
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()))
