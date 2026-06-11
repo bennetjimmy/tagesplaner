@@ -9,8 +9,6 @@
 <meta name="apple-mobile-web-app-title" content="Tagesplaner">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="manifest" href="manifest.json">
-<script>window.OneSignalDeferred=window.OneSignalDeferred||[]</script>
-<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Hanken+Grotesk:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@1,9..144,500&display=swap" rel="stylesheet">
@@ -407,7 +405,7 @@ const DEF_CFG={dailyTasks:[{id:'t1',label:'Aufstehen',type:'time',target:'07:30'
 const DEF_STATS={totalPoints:0,currentStreak:0,longestStreak:0,lastCompleteDate:null,focusMins:0};
 let cfg,stats,today,week,dayRec,weekRec,inbox,events,curView='today',uid=Date.now(),noteTimer;
 let calY,calM,calSel=null;
-let osAppId='',osApiKey='';
+let workerUrl='',ntfyTopic='',workerSecret='';
 let tInterval=null,tTotal=1500,tLeft=1500,tRun=false,aCtx=null;
 const ntTimers=[];
 /* section collapse states (session only) */
@@ -443,8 +441,9 @@ async function load(){
   weekRec=await S.g('week:'+week)||{week:week,progress:{}};
   inbox=await S.g('inbox')||[];
   events=await S.g('events')||{};
-  osAppId=await S.g('pref:os-appid')||'';
-  osApiKey=await S.g('pref:os-apikey')||'';
+  workerUrl=(await S.g('pref:worker-url')||'').replace(/\/$/,'');
+  ntfyTopic=await S.g('pref:ntfy-topic')||'';
+  workerSecret=await S.g('pref:worker-secret')||'';
   if(stats.lastCompleteDate){const y=shift(today,-1);if(stats.lastCompleteDate!==today&&stats.lastCompleteDate!==y&&stats.currentStreak!==0){stats.currentStreak=0;await S.s('stats',stats);}}
   dark=await S.g('pref:theme')==='dark';applyDark();
 }
@@ -480,148 +479,120 @@ async function checkComplete(){
   }
 }
 
-/* NOTIFICATIONS + ONESIGNAL */
-function osConfigured(){return osAppId&&osAppId.length>10&&osApiKey&&osApiKey.length>10;}
-function notifGranted(){return'Notification'in window&&Notification.permission==='granted';}
+/* NOTIFICATIONS via Cloudflare Worker + ntfy.sh */
+function workerConfigured(){return workerUrl.startsWith('https://')&&workerSecret.length>3;}
+function notifConfigured(){return workerConfigured()&&ntfyTopic.length>3;}
 function updateNotifBtn(){
   const b=document.getElementById('notifBtn');if(!b)return;
-  b.classList.toggle('notif-on',notifGranted());
-  b.title=notifGranted()?'Benachrichtigungen aktiv':'Benachrichtigungen aktivieren';
+  b.classList.toggle('notif-on',notifConfigured());
+  b.title=notifConfigured()?'Benachrichtigungen aktiv ✓':'Benachrichtigungen einrichten';
 }
-
-/* Init OneSignal SDK (once config is set) */
-async function initOneSignal(){
-  if(!osConfigured()||!window.OneSignalDeferred)return;
-  window.OneSignalDeferred.push(async function(OS){
-    try{
-      await OS.init({appId:osAppId,notifyButton:{enable:false},allowLocalhostAsSecureOrigin:true,serviceWorkerPath:'sw.js'});
-      updateNotifBtn();
-    }catch(e){}
-  });
+function requestNotifs(){
+  if(!notifConfigured()){toast('⚙️ Erst in den Einstellungen konfigurieren');showSettings();}
+  else toast('🔔 Aktiv – Test über ⚙️ senden');
 }
-
-/* Request permission via OneSignal */
-async function requestNotifs(){
-  if(!osConfigured()){toast('⚙️ Erst in Einstellungen konfigurieren');showSettings();return;}
-  if(!window.OneSignalDeferred){toast('Seite neu laden und nochmal versuchen');return;}
-  window.OneSignalDeferred.push(async function(OS){
-    try{
-      const granted=await OS.Notifications.requestPermission();
-      if(granted){
-        toast('🔔 Benachrichtigungen aktiviert!');updateNotifBtn();
-        await scheduleAllEventNotifs();await scheduleDailySummaryOS();
-      } else toast('Nicht erlaubt – in Browser-Einstellungen änderbar');
-    }catch(e){toast('Fehler: Seite neu laden und nochmal versuchen');}
-  });
-}
-
-/* Send scheduled notification via OneSignal REST API */
-async function scheduleOSNotif(title,body,sendAt){
-  if(!osConfigured()||!notifGranted())return null;
-  if(sendAt<=new Date())return null;
+async function scheduleNotif(id,title,body,sendAt){
+  if(!workerConfigured())return null;
+  if(new Date(sendAt)<=new Date())return null;
   try{
-    const r=await fetch('https://onesignal.com/api/v1/notifications',{
+    const r=await fetch(workerUrl+'/schedule',{
       method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Basic '+osApiKey},
-      body:JSON.stringify({
-        app_id:osAppId,
-        included_segments:['All'],
-        headings:{de:title,en:title},
-        contents:{de:body,en:body},
-        send_after:sendAt.toUTCString()
-      })
+      headers:{'Content-Type':'application/json','X-Secret':workerSecret},
+      body:JSON.stringify({id,title,body,sendAt:new Date(sendAt).toISOString()})
     });
-    const d=await r.json();
-    if(d.errors)console.warn('OneSignal:',d.errors);
-    return d.id||null;
+    const d=await r.json();return d.ok?id:null;
   }catch(e){return null;}
 }
-
-/* Schedule notifications for all of today's events */
-async function scheduleAllEventNotifs(){
-  if(!osConfigured()||!notifGranted())return;
-  const evs=(events[today]||[]).filter(ev=>ev.time&&!ev.done&&!ev.notifId);
-  const now=new Date();
-  for(const ev of evs){
-    const[h,m]=ev.time.split(':').map(Number);
-    const evDt=new Date();evDt.setHours(h,m,0,0);
-    const warnDt=new Date(evDt.getTime()-30*60*1000); // 30 min vorher
-    if(warnDt>now)await scheduleOSNotif('⏰ In 30 Min: '+ev.title,'Heute um '+ev.time+' Uhr',warnDt);
-    if(evDt>now)ev.notifId=await scheduleOSNotif('📅 '+ev.title,'Dein Termin beginnt jetzt',evDt);
-  }
-  if(evs.length)await S.s('events',events);
+async function cancelNotif(id){
+  if(!workerConfigured()||!id)return;
+  try{await fetch(workerUrl+'/schedule/'+id,{method:'DELETE',headers:{'X-Secret':workerSecret}});}catch(e){}
 }
-
-/* Schedule notification for a single future event */
-async function scheduleNewEventNotif(ev,dateKey){
-  if(!ev.time||!osConfigured()||!notifGranted())return;
+async function scheduleEventNotifs(ev,dateKey){
+  if(!ev.time||!workerConfigured())return;
   const[y,m,d]=dateKey.split('-').map(Number);
   const evDt=new Date(y,m-1,d,...ev.time.split(':').map(Number),0,0);
-  const warnDt=new Date(evDt.getTime()-30*60*1000); // 30 min vorher
+  const warnDt=new Date(evDt.getTime()-30*60*1000);
   const now=new Date();
+  const nids=[];
   if(warnDt>now){
-    const id=await scheduleOSNotif('⏰ In 30 Min: '+ev.title,fmtD(dateKey)+' · '+ev.time+' Uhr',warnDt);
-    if(id)toast('🔔 Erinnerung gesetzt: 30 Min. vor '+ev.title);
+    const id=await scheduleNotif(ev.id+'-w','⏰ In 30 Min: '+ev.title,fmtD(dateKey)+' · '+ev.time+' Uhr',warnDt);
+    if(id){nids.push(id);toast('🔔 Erinnerung gesetzt: 30 Min. vor '+ev.title);}
   }
-  if(evDt>now)ev.notifId=await scheduleOSNotif('📅 '+ev.title,'Dein Termin beginnt jetzt',evDt);
+  if(evDt>now){const id=await scheduleNotif(ev.id+'-e','📅 Jetzt: '+ev.title,'Dein Termin beginnt jetzt',evDt);if(id)nids.push(id);}
+  if(nids.length)ev.notifIds=nids;
 }
-
-/* Schedule daily morning summary for tomorrow */
-async function scheduleDailySummaryOS(){
-  if(!osConfigured()||!notifGranted())return;
+async function scheduleAllTodayNotifs(){
+  if(!workerConfigured())return;
+  const evs=(events[today]||[]).filter(ev=>ev.time&&!ev.done&&!ev.notifIds);
+  for(const ev of evs)await scheduleEventNotifs(ev,today);
+  if(evs.length)await S.s('events',events);
+}
+async function scheduleDailySummary(){
+  if(!workerConfigured())return;
   const tomorrow=shift(today,1);
-  const lastSched=await S.g('notif:daily-sched');if(lastSched===tomorrow)return;
+  const lastSched=await S.g('notif:daily');if(lastSched===tomorrow)return;
   const[y,m,d]=tomorrow.split('-').map(Number);
   const sendAt=new Date(y,m-1,d,7,30,0,0);
   const evCnt=(events[tomorrow]||[]).length;
-  const body='Dein Morgen startet'+(evCnt?' · '+evCnt+' Termin'+(evCnt!==1?'e':''):'');
-  const id=await scheduleOSNotif('🗓 Guten Morgen, Bennet!',body,sendAt);
-  if(id)await S.s('notif:daily-sched',tomorrow);
+  const taskCnt=cfg.dailyTasks.filter(t=>sOn(t,tomorrow)).length;
+  const body=taskCnt+' Aufgaben'+(evCnt?' · '+evCnt+' Termin'+(evCnt!==1?'e':''):'');
+  const id=await scheduleNotif('daily-'+tomorrow,'🗓 Guten Morgen, Bennet!',body,sendAt);
+  if(id)await S.s('notif:daily',tomorrow);
 }
-
-/* SETTINGS MODAL */
 function showSettings(){
   const ov=document.createElement('div');ov.className='sett-overlay';
   ov.innerHTML=`<div class="sett-panel">
-    <div class="sett-title">⚙️ Benachrichtigungen einrichten</div>
+    <div class="sett-title">🔔 Benachrichtigungen einrichten</div>
     <div class="sett-desc">
-      <b>Einmalige Einrichtung:</b><br>
-      1. onesignal.com → deine App → Settings → Keys &amp; IDs<br>
-      2. App ID + REST API Key hier eintragen<br>
-      3. Speichern → 🔔 tippen → Erlauben<br>
-      4. Test senden zur Bestätigung
+      <b>Einmalige Einrichtung (10 Min.):</b><br><br>
+      <b>1.</b> ntfy App installieren (iOS/Android: "ntfy" im App Store)<br>
+      &nbsp;&nbsp;→ App öffnen → + → Topic-Name eingeben (z.B. <i>bennet-planer-xy9</i>)<br><br>
+      <b>2.</b> Cloudflare Worker einrichten:<br>
+      &nbsp;&nbsp;→ cloudflare.com → Workers &amp; Pages → Create Worker<br>
+      &nbsp;&nbsp;→ worker.js aus dem ZIP einfügen → Deploy<br>
+      &nbsp;&nbsp;→ Settings → Variables → NTFY_TOPIC + API_SECRET eintragen<br>
+      &nbsp;&nbsp;→ Settings → Triggers → Cron: <b>* * * * *</b><br>
+      &nbsp;&nbsp;→ KV → Namespace erstellen → an Worker binden (Binding: KV)<br><br>
+      <b>3.</b> Unten eintragen → Speichern → Test senden
     </div>
-    <label class="sett-label">OneSignal App ID</label>
-    <input class="sett-inp" id="sOsId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="${esc(osAppId)}">
-    <label class="sett-label">REST API Key</label>
-    <input class="sett-inp" id="sOsKey" type="password" placeholder="REST API Key..." value="${esc(osApiKey)}">
+    <label class="sett-label">Worker URL</label>
+    <input class="sett-inp" id="sWorkerUrl" placeholder="https://tagesplaner-notif.DEIN-NAME.workers.dev" value="${ev.workerUrl||''}">
+    <label class="sett-label">ntfy Topic (selbst gewählt)</label>
+    <input class="sett-inp" id="sNtfyTopic" placeholder="bennet-planer-xy9z3k" value="${ev.ntfyTopic||''}">
+    <label class="sett-label">Worker Secret (= API_SECRET aus Cloudflare)</label>
+    <input class="sett-inp" id="sSecret" type="password" placeholder="deinGeheimnis42" value="${ev.workerSecret||''}">
     <div class="sett-status" id="settStatus"></div>
     <div class="sett-btns">
       <button class="sett-save" id="sSave">Speichern</button>
-      <button class="sett-test" id="sTest">Test in 10 Sek.</button>
+      <button class="sett-test" id="sTest">Test senden</button>
       <button class="sett-close" id="sClose">Schließen</button>
     </div>
   </div>`;
+  // fix template literal workaround
+  ov.querySelector('#sWorkerUrl').value=workerUrl;
+  ov.querySelector('#sNtfyTopic').value=ntfyTopic;
+  ov.querySelector('#sSecret').value=workerSecret;
   document.body.appendChild(ov);
   const status=(msg,ok)=>{const el=document.getElementById('settStatus');el.textContent=msg;el.className='sett-status '+(ok?'ok':'err');};
   document.getElementById('sSave').onclick=async()=>{
-    const id=document.getElementById('sOsId').value.trim();
-    const key=document.getElementById('sOsKey').value.trim();
-    if(!id||!key){status('Beide Felder ausfüllen',false);return;}
-    await S.s('pref:os-appid',id);await S.s('pref:os-apikey',key);
-    osAppId=id;osApiKey=key;
-    initOneSignal();
-    status('✓ Gespeichert! Jetzt 🔔 tippen um Benachrichtigungen zu erlauben.',true);
-    updateNotifBtn();
+    const u=document.getElementById('sWorkerUrl').value.trim().replace(/\/$/,'');
+    const t=document.getElementById('sNtfyTopic').value.trim();
+    const s=document.getElementById('sSecret').value.trim();
+    if(!u||!t||!s){status('Alle drei Felder ausfüllen',false);return;}
+    await S.s('pref:worker-url',u);await S.s('pref:ntfy-topic',t);await S.s('pref:worker-secret',s);
+    workerUrl=u;ntfyTopic=t;workerSecret=s;
+    updateNotifBtn();status('✓ Gespeichert! Test senden zur Bestätigung.',true);
+    scheduleAllTodayNotifs();scheduleDailySummary();
   };
   document.getElementById('sTest').onclick=async()=>{
-    if(!osConfigured()){status('Erst App ID + API Key speichern',false);return;}
-    if(!notifGranted()){status('Erst 🔔 tippen und Erlauben',false);return;}
-    status('Sende Test…',true);
-    const sendAt=new Date(Date.now()+10000);
-    const id=await scheduleOSNotif('🎯 Test erfolgreich!','Tagesplaner Benachrichtigungen funktionieren ✓',sendAt);
-    if(id)status('✓ Kommt in 10 Sekunden auf dein Handy!',true);
-    else status('⚠️ Fehler — App ID oder API Key prüfen',false);
+    if(!workerConfigured()){status('Erst Worker URL + Secret speichern',false);return;}
+    status('Sende…',true);
+    try{
+      const r=await fetch(workerUrl+'/test',{method:'POST',headers:{'X-Secret':workerSecret}});
+      const d=await r.json();
+      if(d.ok)status('✓ Test gesendet! Schau in die ntfy App auf dem Handy.',true);
+      else status('⚠️ Worker-Fehler: '+JSON.stringify(d.error),false);
+    }catch(e){status('⚠️ Verbindung fehlgeschlagen – Worker URL prüfen',false);}
   };
   document.getElementById('sClose').onclick=()=>ov.remove();
   ov.onclick=e=>{if(e.target===ov)ov.remove();};
@@ -871,7 +842,7 @@ function renderMonth(){
     M.appendChild(ep);
     const renderEv=()=>{const el=ep.querySelector('#evList');el.innerHTML='';const evs=events[calSel]||[];if(!evs.length){el.innerHTML='<div class="ev-empty">Noch keine Einträge</div>';return;}evs.forEach(ev=>{const d=document.createElement('div');d.className='ev-item'+(ev.done?' done-ev':'');d.innerHTML=`<button class="chk" style="width:26px;height:26px;border-radius:8px;${ev.done?'background:var(--done);border-color:var(--done)':''}"><svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:#fff;stroke-width:4;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:${ev.done?0:24};transition:stroke-dashoffset .25s .05s"><path d="M4 12l5 5L20 6"/></svg></button><span class="etxt">${esc(ev.title)}</span>${ev.time?`<span class="etime">🕐 ${ev.time}</span>`:''}<button class="del">🗑</button>`;d.querySelector('.chk').onclick=async()=>{ev.done=!ev.done;await S.s('events',events);renderEv();if(calSel===today)renderToday();};d.querySelector('.del').onclick=async()=>{events[calSel]=(events[calSel]||[]).filter(x=>x.id!==ev.id);if(!events[calSel].length)delete events[calSel];await S.s('events',events);renderMonth();};el.appendChild(d);});};
     renderEv();
-    const addEv=async()=>{const txt=ep.querySelector('#evTxt').value.trim();if(!txt)return;const t=ep.querySelector('#evTime').value;if(!events[calSel])events[calSel]=[];const newEv={id:nid(),title:txt,time:t||'',done:false};events[calSel].push(newEv);events[calSel].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));ep.querySelector('#evTxt').value='';ep.querySelector('#evTime').value='';await S.s('events',events);await scheduleNewEventNotif(newEv,calSel);renderMonth();};
+    const addEv=async()=>{const txt=ep.querySelector('#evTxt').value.trim();if(!txt)return;const t=ep.querySelector('#evTime').value;if(!events[calSel])events[calSel]=[];const newEv={id:nid(),title:txt,time:t||'',done:false};events[calSel].push(newEv);events[calSel].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));ep.querySelector('#evTxt').value='';ep.querySelector('#evTime').value='';await S.s('events',events);await scheduleEventNotifs(newEv,calSel);renderMonth();};
     ep.querySelector('#evAdd').onclick=addEv;ep.querySelector('#evTxt').onkeydown=e=>{if(e.key==='Enter')addEv();};
   }
 }
@@ -1070,8 +1041,7 @@ async function init(){
   document.getElementById('bkpSave').onclick=exportBkp;
   document.getElementById('bkpLoad').onclick=importBkp;
   updateNotifBtn();
-  if(osConfigured())initOneSignal();
-  else if(notifGranted()){scheduleAllEventNotifs();scheduleDailySummaryOS();}
+  if(notifConfigured()){scheduleAllTodayNotifs();scheduleDailySummary();}
   const rc=document.getElementById('resetCfg');let armed=false,rt;
   rc.onclick=async()=>{if(!armed){armed=true;rc.textContent='Sicher? Nochmal tippen';rc.style.color='var(--acc)';rt=setTimeout(()=>{armed=false;rc.textContent='Zurücksetzen';rc.style.color='';},3000);return;}clearTimeout(rt);armed=false;cfg=JSON.parse(JSON.stringify(DEF_CFG));await S.s('cfg',cfg);dayRec.progress={};dayRec.completedOnce=false;await saveDay();rc.textContent='Zurücksetzen';rc.style.color='';render();};
 }
