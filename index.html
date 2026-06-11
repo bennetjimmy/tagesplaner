@@ -482,88 +482,99 @@ async function checkComplete(){
 
 /* NOTIFICATIONS + ONESIGNAL */
 function osConfigured(){return osAppId&&osAppId.length>10&&osApiKey&&osApiKey.length>10;}
-function notifGranted(){
-  if(osConfigured()&&window.OneSignal)try{return window.OneSignal.Notifications&&window.OneSignal.Notifications.permission;}catch(e){}
-  return'Notification'in window&&Notification.permission==='granted';
-}
+function notifGranted(){return'Notification'in window&&Notification.permission==='granted';}
 function updateNotifBtn(){
   const b=document.getElementById('notifBtn');if(!b)return;
   b.classList.toggle('notif-on',notifGranted());
   b.title=notifGranted()?'Benachrichtigungen aktiv':'Benachrichtigungen aktivieren';
 }
 
-/* OneSignal init (called once config is set) */
+/* Init OneSignal SDK (once config is set) */
 async function initOneSignal(){
   if(!osConfigured()||!window.OneSignalDeferred)return;
   window.OneSignalDeferred.push(async function(OS){
     try{
-      await OS.init({appId:osAppId,notifyButton:{enable:false},allowLocalhostAsSecureOrigin:true});
-      await OS.login('bennet-tagesplaner');
+      await OS.init({appId:osAppId,notifyButton:{enable:false},allowLocalhostAsSecureOrigin:true,serviceWorkerPath:'sw.js'});
       updateNotifBtn();
-      if(OS.Notifications.permission){scheduleAllEventNotifs();scheduleDailySummaryOS();}
     }catch(e){}
   });
 }
 
+/* Request permission via OneSignal */
 async function requestNotifs(){
-  if(!osConfigured()){
-    toast('⚙️ Erst OneSignal in den Einstellungen konfigurieren');showSettings();return;
-  }
-  if(!window.OneSignal){toast('⚙️ Seite neu laden und nochmal versuchen');return;}
-  try{
-    const granted=await window.OneSignal.Notifications.requestPermission();
-    if(granted){toast('🔔 Benachrichtigungen aktiviert!');updateNotifBtn();scheduleAllEventNotifs();scheduleDailySummaryOS();}
-    else toast('Nicht erlaubt – in Browser-Einstellungen änderbar');
-  }catch(e){toast('Fehler bei Benachrichtigung: '+e.message);}
+  if(!osConfigured()){toast('⚙️ Erst in Einstellungen konfigurieren');showSettings();return;}
+  if(!window.OneSignalDeferred){toast('Seite neu laden und nochmal versuchen');return;}
+  window.OneSignalDeferred.push(async function(OS){
+    try{
+      const granted=await OS.Notifications.requestPermission();
+      if(granted){
+        toast('🔔 Benachrichtigungen aktiviert!');updateNotifBtn();
+        await scheduleAllEventNotifs();await scheduleDailySummaryOS();
+      } else toast('Nicht erlaubt – in Browser-Einstellungen änderbar');
+    }catch(e){toast('Fehler: Seite neu laden und nochmal versuchen');}
+  });
 }
 
-/* Schedule a notification via OneSignal REST API */
+/* Send scheduled notification via OneSignal REST API */
 async function scheduleOSNotif(title,body,sendAt){
-  if(!osConfigured())return null;
+  if(!osConfigured()||!notifGranted())return null;
+  if(sendAt<=new Date())return null;
   try{
     const r=await fetch('https://onesignal.com/api/v1/notifications',{
       method:'POST',
       headers:{'Content-Type':'application/json','Authorization':'Basic '+osApiKey},
-      body:JSON.stringify({app_id:osAppId,include_aliases:{external_id:['bennet-tagesplaner']},target_channel:'push',headings:{de:title,en:title},contents:{de:body,en:body},send_after:sendAt.toUTCString()})
+      body:JSON.stringify({
+        app_id:osAppId,
+        included_segments:['All'],
+        headings:{de:title,en:title},
+        contents:{de:body,en:body},
+        send_after:sendAt.toUTCString()
+      })
     });
-    const d=await r.json();return d.id||null;
+    const d=await r.json();
+    if(d.errors)console.warn('OneSignal:',d.errors);
+    return d.id||null;
   }catch(e){return null;}
 }
 
 /* Schedule notifications for all of today's events */
 async function scheduleAllEventNotifs(){
+  if(!osConfigured()||!notifGranted())return;
   const evs=(events[today]||[]).filter(ev=>ev.time&&!ev.done&&!ev.notifId);
   const now=new Date();
   for(const ev of evs){
     const[h,m]=ev.time.split(':').map(Number);
     const evDt=new Date();evDt.setHours(h,m,0,0);
-    const warnDt=new Date(evDt.getTime()-15*60*1000);
-    if(warnDt>now)await scheduleOSNotif('⏰ In 15 Min: '+ev.title,'Heute um '+ev.time+' Uhr',warnDt);
+    const warnDt=new Date(evDt.getTime()-30*60*1000); // 30 min vorher
+    if(warnDt>now)await scheduleOSNotif('⏰ In 30 Min: '+ev.title,'Heute um '+ev.time+' Uhr',warnDt);
     if(evDt>now)ev.notifId=await scheduleOSNotif('📅 '+ev.title,'Dein Termin beginnt jetzt',evDt);
   }
   if(evs.length)await S.s('events',events);
 }
 
-/* Schedule notification for a single event on any date */
+/* Schedule notification for a single future event */
 async function scheduleNewEventNotif(ev,dateKey){
-  if(!ev.time||!osConfigured())return;
+  if(!ev.time||!osConfigured()||!notifGranted())return;
   const[y,m,d]=dateKey.split('-').map(Number);
   const evDt=new Date(y,m-1,d,...ev.time.split(':').map(Number),0,0);
-  const warnDt=new Date(evDt.getTime()-15*60*1000);
+  const warnDt=new Date(evDt.getTime()-30*60*1000); // 30 min vorher
   const now=new Date();
-  if(warnDt>now)await scheduleOSNotif('⏰ In 15 Min: '+ev.title,'Am '+d+'. um '+ev.time+' Uhr',warnDt);
+  if(warnDt>now){
+    const id=await scheduleOSNotif('⏰ In 30 Min: '+ev.title,fmtD(dateKey)+' · '+ev.time+' Uhr',warnDt);
+    if(id)toast('🔔 Erinnerung gesetzt: 30 Min. vor '+ev.title);
+  }
   if(evDt>now)ev.notifId=await scheduleOSNotif('📅 '+ev.title,'Dein Termin beginnt jetzt',evDt);
 }
 
 /* Schedule daily morning summary for tomorrow */
 async function scheduleDailySummaryOS(){
-  if(!osConfigured())return;
+  if(!osConfigured()||!notifGranted())return;
   const tomorrow=shift(today,1);
   const lastSched=await S.g('notif:daily-sched');if(lastSched===tomorrow)return;
   const[y,m,d]=tomorrow.split('-').map(Number);
   const sendAt=new Date(y,m-1,d,7,30,0,0);
   const evCnt=(events[tomorrow]||[]).length;
-  const body='Dein Tag startet gleich'+(evCnt?' · '+evCnt+' Termin'+(evCnt!==1?'e':''):'');
+  const body='Dein Morgen startet'+(evCnt?' · '+evCnt+' Termin'+(evCnt!==1?'e':''):'');
   const id=await scheduleOSNotif('🗓 Guten Morgen, Bennet!',body,sendAt);
   if(id)await S.s('notif:daily-sched',tomorrow);
 }
@@ -572,35 +583,45 @@ async function scheduleDailySummaryOS(){
 function showSettings(){
   const ov=document.createElement('div');ov.className='sett-overlay';
   ov.innerHTML=`<div class="sett-panel">
-    <div class="sett-title">⚙️ Einstellungen</div>
-    <div class="sett-desc">Für echte Push-Benachrichtigungen (auch wenn App geschlossen):<br>
-    1. <b>onesignal.com</b> → New App → Web Push → deine GitHub Pages URL<br>
-    2. App ID + REST API Key hier eintragen → Speichern → 🔔 tippen</div>
+    <div class="sett-title">⚙️ Benachrichtigungen einrichten</div>
+    <div class="sett-desc">
+      <b>Einmalige Einrichtung:</b><br>
+      1. onesignal.com → deine App → Settings → Keys &amp; IDs<br>
+      2. App ID + REST API Key hier eintragen<br>
+      3. Speichern → 🔔 tippen → Erlauben<br>
+      4. Test senden zur Bestätigung
+    </div>
     <label class="sett-label">OneSignal App ID</label>
     <input class="sett-inp" id="sOsId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="${esc(osAppId)}">
     <label class="sett-label">REST API Key</label>
-    <input class="sett-inp" id="sOsKey" type="password" placeholder="OS_REST_API_KEY_..." value="${esc(osApiKey)}">
+    <input class="sett-inp" id="sOsKey" type="password" placeholder="REST API Key..." value="${esc(osApiKey)}">
     <div class="sett-status" id="settStatus"></div>
     <div class="sett-btns">
       <button class="sett-save" id="sSave">Speichern</button>
-      <button class="sett-test" id="sTest">Test-Nachricht</button>
+      <button class="sett-test" id="sTest">Test in 10 Sek.</button>
       <button class="sett-close" id="sClose">Schließen</button>
     </div>
   </div>`;
   document.body.appendChild(ov);
   const status=(msg,ok)=>{const el=document.getElementById('settStatus');el.textContent=msg;el.className='sett-status '+(ok?'ok':'err');};
   document.getElementById('sSave').onclick=async()=>{
-    const id=document.getElementById('sOsId').value.trim();const key=document.getElementById('sOsKey').value.trim();
+    const id=document.getElementById('sOsId').value.trim();
+    const key=document.getElementById('sOsKey').value.trim();
     if(!id||!key){status('Beide Felder ausfüllen',false);return;}
     await S.s('pref:os-appid',id);await S.s('pref:os-apikey',key);
-    osAppId=id;osApiKey=key;status('✓ Gespeichert! Jetzt 🔔 tippen um Benachrichtigungen zu aktivieren.',true);
-    updateNotifBtn();initOneSignal();
+    osAppId=id;osApiKey=key;
+    initOneSignal();
+    status('✓ Gespeichert! Jetzt 🔔 tippen um Benachrichtigungen zu erlauben.',true);
+    updateNotifBtn();
   };
   document.getElementById('sTest').onclick=async()=>{
-    if(!osConfigured()){status('Erst speichern',false);return;}
+    if(!osConfigured()){status('Erst App ID + API Key speichern',false);return;}
+    if(!notifGranted()){status('Erst 🔔 tippen und Erlauben',false);return;}
     status('Sende Test…',true);
-    const id=await scheduleOSNotif('🎯 Test erfolgreich!','Tagesplaner Benachrichtigungen funktionieren.',new Date(Date.now()+5000));
-    if(id)status('✓ Test-Nachricht kommt in 5 Sekunden',true);else status('Fehler – App ID oder API Key prüfen',false);
+    const sendAt=new Date(Date.now()+10000);
+    const id=await scheduleOSNotif('🎯 Test erfolgreich!','Tagesplaner Benachrichtigungen funktionieren ✓',sendAt);
+    if(id)status('✓ Kommt in 10 Sekunden auf dein Handy!',true);
+    else status('⚠️ Fehler — App ID oder API Key prüfen',false);
   };
   document.getElementById('sClose').onclick=()=>ov.remove();
   ov.onclick=e=>{if(e.target===ov)ov.remove();};
