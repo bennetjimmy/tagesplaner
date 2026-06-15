@@ -484,7 +484,6 @@ function showSettings(){
   // Prefill existing values
   ov.querySelector('#sUrl').value=workerUrl;
   ov.querySelector('#sTopic').value=ntfyTopic;
-  ov.querySelector('#sSecret').value=workerSecret;
   document.body.appendChild(ov);
   const status=(msg,ok)=>{const el=document.getElementById('sStatus');el.textContent=msg;el.className='sett-status '+(ok?'ok':'err');};
   document.getElementById('sSave').onclick=async()=>{
