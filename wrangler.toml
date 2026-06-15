@@ -1,0 +1,15 @@
+name = "tagesplaner-notif"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "HIER_DEINE_KV_ID_EINTRAGEN"
+
+# Alle 2 Minuten (spart 50% Quota vs. jede Minute, max. 2 Min. Verzögerung)
+[triggers]
+crons = ["*/2 * * * *"]
+
+# In Cloudflare Dashboard unter Settings → Variables setzen:
+# NTFY_TOPIC  = dein ntfy-Topic  (z.B. bennet-planer-xy9z3k)
+# API_SECRET  = selbstgewähltes Passwort
