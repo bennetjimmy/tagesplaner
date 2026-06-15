@@ -283,7 +283,7 @@ body.dark .cev-pill{background:#f1592e33;color:#ff9d6b;}
     <div class="toprow">
       <div><div class="hello dsp" id="hello">Servus</div><div class="datelbl" id="datelbl"></div></div>
       <div class="hbtns">
-        <button class="icobtn" id="settBtn" title="Einstellungen">⚙️</button>
+        <button class="icobtn" id="settBtn" onclick="App.openSettings()" title="Einstellungen">⚙️</button>
         <button class="icobtn" id="darkToggle" title="Dark Mode">🌙</button>
         <div class="streak-pill"><span style="font-size:1.25rem">🔥</span><div><b id="streakNum">0</b><small>Streak</small></div></div>
       </div>
@@ -705,21 +705,56 @@ function secHead(title,sub,onAdd){const d=document.createElement('div');d.classN
 function wkSub(){const g=cfg.weeklyGoals,d=g.filter(t=>isDone(t,weekRec.progress[t.id])).length;return d+' / '+g.length+' · Woche '+week.split('-W')[1];}
 function mkList(items,sc){const ul=document.createElement('ul');ul.className='list';ul.id='list-'+sc;if(!items.length){const e=document.createElement('div');e.className='empty';e.textContent='Noch nichts hier – tipp auf "+ Aufgabe".';ul.appendChild(e);return ul;}items.forEach(t=>ul.appendChild(mkItem(t,sc)));return ul;}
 function mkItem(t,sc){
-  const pr=prog(sc),dn=isDone(t,pr[t.id]);const li=document.createElement('li');li.className='item'+(dn?' done':'');
-  const mainRow=document.createElement('div');mainRow.className='item-main';
-  if(t.type==='counter'){const ctr=document.createElement('div');ctr.className='ctr';const mn=document.createElement('button');mn.textContent='–';const val=document.createElement('div');val.className='val';const pl=document.createElement('button');pl.textContent='+';const paint=()=>{const v=Number(pr[t.id]||0);val.innerHTML=(v>=t.target?`<b>${v}</b>`:v)+' / '+t.target;};paint();mn.onclick=()=>cntChange(t,sc,-1,li,val);pl.onclick=()=>cntChange(t,sc,1,li,val);ctr.append(mn,val,pl);mainRow.appendChild(ctr);}
-  else{const c=document.createElement('button');c.className='chk';c.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>';const doToggle=()=>t.type==='time'?(pr[t.id]?setTime(t,sc,'',li):setTime(t,sc,t.target||'08:00',li)):togChk(t,sc,li);c.onclick=doToggle;mainRow.appendChild(c);if(sc==='day')addSwipe(li,doToggle);}
+  const pr=prog(sc),dn=isDone(t,pr[t.id]);
+  const li=document.createElement('li');li.className='item'+(dn?' done':'');
+  const row=document.createElement('div');row.className='item-main';
+  // checkbox / counter
+  if(t.type==='counter'){
+    const ctr=document.createElement('div');ctr.className='ctr';
+    const mn=document.createElement('button');mn.textContent='–';
+    const val=document.createElement('div');val.className='val';
+    const pl=document.createElement('button');pl.textContent='+';
+    const paint=()=>{const v=Number(pr[t.id]||0);val.innerHTML=(v>=t.target?'<b>'+v+'</b>':v)+' / '+t.target;};paint();
+    mn.onclick=()=>cntChange(t,sc,-1,li,val);pl.onclick=()=>cntChange(t,sc,1,li,val);
+    ctr.append(mn,val,pl);row.appendChild(ctr);
+  } else {
+    const c=document.createElement('button');c.className='chk';
+    c.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>';
+    const doToggle=()=>t.type==='time'?(pr[t.id]?setTime(t,sc,'',li):setTime(t,sc,t.target||'08:00',li)):togChk(t,sc,li);
+    c.onclick=doToggle;row.appendChild(c);
+    if(sc==='day')addSwipe(li,doToggle);
+  }
+  // label + meta
   const body=document.createElement('div');body.className='ibody';
-  const lbl=document.createElement('div');lbl.className='ilbl';lbl.textContent=t.label;lbl.contentEditable=true;lbl.spellcheck=false;lbl.onblur=()=>{const v=lbl.textContent.trim();if(v){t.label=v;S.s('cfg',cfg);}else lbl.textContent=t.label;};lbl.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();lbl.blur();}};body.appendChild(lbl);
+  const lbl=document.createElement('div');lbl.className='ilbl';lbl.textContent=t.label;
+  lbl.contentEditable=true;lbl.spellcheck=false;
+  lbl.onblur=()=>{const v=lbl.textContent.trim();if(v){t.label=v;S.s('cfg',cfg);}else lbl.textContent=t.label;};
+  lbl.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();lbl.blur();}};
+  body.appendChild(lbl);
   const noteText=sc==='day'&&dayRec.taskNotes&&dayRec.taskNotes[t.id];
   if(noteText){const np=document.createElement('div');np.className='note-preview';np.textContent=noteText.slice(0,70)+(noteText.length>70?'…':'');body.appendChild(np);}
-  const meta=document.createElement('div');meta.className='imeta';meta.innerHTML=`<span class="tag">${{check:'Häkchen',time:'Uhrzeit',counter:'Zähler'}[t.type]}</span><span class="ptchip">+${t.pts} XP</span>`;
+  const meta=document.createElement('div');meta.className='imeta';
+  meta.innerHTML='<span class="tag">'+({check:'Häkchen',time:'Uhrzeit',counter:'Zähler'}[t.type])+'</span><span class="ptchip">+'+t.pts+' XP</span>';
   if(sc==='day'&&t.days&&t.days.length){const ds=document.createElement('span');ds.className='tag daytag';ds.textContent=dlbl(t);meta.appendChild(ds);}
   if(t.type==='time'){const ti=document.createElement('input');ti.type='time';ti.className='timeinp';ti.value=pr[t.id]||'';ti.onchange=()=>setTime(t,sc,ti.value,li);meta.appendChild(ti);}
-  body.appendChild(meta);mainRow.appendChild(body);
-  if(sc==='day'){const nb=document.createElement('button');nb.className='notebtn'+(noteText?' has-note':'');nb.title='Notiz';nb.textContent=noteText?'📝':'✏️';const na=document.createElement('div');na.className='task-note-area';const nta=document.createElement('textarea');nta.className='task-note-inp';nta.placeholder='Notiz …';nta.rows=2;nta.value=dayRec.taskNotes[t.id]||'';nta.oninput=()=>{if(!dayRec.taskNotes)dayRec.taskNotes={};dayRec.taskNotes[t.id]=nta.value;clearTimeout(noteTimer);noteTimer=setTimeout(saveDay,600);};na.appendChild(nta);nb.onclick=e=>{e.stopPropagation();na.classList.toggle('open');if(na.classList.contains('open'))nta.focus();};mainRow.appendChild(nb);li.appendChild(mainRow);li.appendChild(na);}
-  else{mainRow.appendChild(Object.assign(document.createElement('button'),{className:'del',innerHTML:'🗑',onclick:()=>rmTask(t,sc)}));li.appendChild(mainRow);}
-  if(sc==='day'){const d2=Object.assign(document.createElement('button'),{className:'del',innerHTML:'🗑',onclick:()=>rmTask(t,sc)});mainRow.appendChild(d2);}
+  body.appendChild(meta);row.appendChild(body);
+  // note button (day only)
+  if(sc==='day'){
+    const nb=document.createElement('button');nb.className='notebtn'+(noteText?' has-note':'');nb.title='Notiz';nb.innerHTML=noteText?'📝':'✏️';
+    const na=document.createElement('div');na.className='task-note-area';
+    const nta=document.createElement('textarea');nta.className='task-note-inp';nta.placeholder='Notiz …';nta.rows=2;nta.value=(dayRec.taskNotes&&dayRec.taskNotes[t.id])||'';
+    nta.oninput=()=>{if(!dayRec.taskNotes)dayRec.taskNotes={};dayRec.taskNotes[t.id]=nta.value;clearTimeout(noteTimer);noteTimer=setTimeout(saveDay,600);};
+    na.appendChild(nta);
+    nb.onclick=e=>{e.stopPropagation();na.classList.toggle('open');if(na.classList.contains('open'))nta.focus();};
+    row.appendChild(nb);
+    li.appendChild(row);
+    li.appendChild(na);
+  } else {
+    li.appendChild(row);
+  }
+  // delete button
+  const del=document.createElement('button');del.className='del';del.innerHTML='🗑';del.onclick=()=>rmTask(t,sc);
+  row.appendChild(del);
   return li;
 }
 function togForm(sc){document.getElementById('form-'+sc).classList.toggle('show');}
@@ -755,7 +790,6 @@ async function init(){
   render();
   addEventListener('resize',()=>{const c=document.getElementById('confetti');c.width=innerWidth;c.height=innerHeight;});
   document.getElementById('darkToggle').onclick=toggleDark;
-  document.getElementById('settBtn').onclick=showSettings;
   document.getElementById('bkpSave').onclick=exportBkp;
   document.getElementById('bkpLoad').onclick=importBkp;
   updateSettBtn();
@@ -764,7 +798,7 @@ async function init(){
   rc.onclick=async()=>{if(!armed){armed=true;rc.textContent='Sicher? Nochmal tippen';rc.style.color='var(--acc)';rt=setTimeout(()=>{armed=false;rc.textContent='Zurücksetzen';rc.style.color='';},3000);return;}clearTimeout(rt);armed=false;cfg=JSON.parse(JSON.stringify(DEF_CFG));await S.s('cfg',cfg);dayRec.progress={};dayRec.completedOnce=false;await saveDay();rc.textContent='Zurücksetzen';rc.style.color='';render();};
 }
 init();
-return{view:setView,toggleDark};
+return{view:setView,toggleDark,openSettings:showSettings};
 })();
 </script>
 <script>if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));</script>
