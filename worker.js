@@ -1,8 +1,8 @@
-// Tagesplaner – Notification Worker (Cloudflare)
+// Tagesplaner – Notification Worker (kein Auth nötig, persönliche App)
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST,DELETE,GET,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,X-Secret',
+  'Access-Control-Allow-Headers': 'Content-Type',
   'Content-Type': 'application/json'
 };
 const ok  = d => new Response(JSON.stringify(d), { headers: CORS });
@@ -11,7 +11,6 @@ const err = (d,s) => new Response(JSON.stringify({error:d}), { status:s||400, he
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status:204, headers:CORS });
-    if (request.headers.get('X-Secret') !== env.API_SECRET) return err('Unauthorized', 401);
 
     const url = new URL(request.url);
     try {
@@ -33,7 +32,7 @@ export default {
         await ntfy(env, '🎯 Test erfolgreich!', 'Tagesplaner-Benachrichtigungen funktionieren ✓');
         return ok({ok:true});
       }
-      // GET /pending (debug)
+      // GET /pending
       if (request.method === 'GET' && url.pathname === '/pending') {
         const {keys} = await env.KV.list({prefix:'n:'});
         const items = [];
@@ -65,10 +64,10 @@ export default {
 async function ntfy(env, title, body) {
   const topic = env.NTFY_TOPIC;
   if (!topic) throw new Error('NTFY_TOPIC not set');
-  const r = await fetch('https://ntfy.sh/'+topic, {
+  const r = await fetch('https://ntfy.sh/' + topic, {
     method: 'POST',
-    headers: { 'Title': title, 'Priority': 'high', 'Tags': 'bell,spiral_notepad', 'Content-Type': 'text/plain' },
+    headers: { 'Title': title, 'Priority': 'high', 'Tags': 'bell', 'Content-Type': 'text/plain' },
     body
   });
-  if (!r.ok) throw new Error('ntfy HTTP '+r.status);
+  if (!r.ok) throw new Error('ntfy HTTP ' + r.status);
 }

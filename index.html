@@ -346,7 +346,7 @@ const DEF_CFG={dailyTasks:[{id:'t1',label:'Aufstehen',type:'time',target:'07:30'
 const DEF_STATS={totalPoints:0,currentStreak:0,longestStreak:0,lastCompleteDate:null,focusMins:0};
 let cfg,stats,today,week,dayRec,weekRec,inbox,events,curView='today',uid=Date.now(),noteTimer;
 let calY,calM,calSel=null;
-let workerUrl='',ntfyTopic='',workerSecret='';
+let workerUrl='',ntfyTopic='';
 let tInterval=null,tTotal=1500,tLeft=1500,tRun=false,aCtx=null;
 const h0=new Date().getHours();
 const sectOpen={wochenziele:false,timer:false,journal:(h0<12||h0>=17),inbox:false};
@@ -380,7 +380,6 @@ async function load(){
   events=await S.g('events')||{};
   workerUrl=(await S.g('pref:worker-url')||'').replace(/\/$/,'');
   ntfyTopic=await S.g('pref:ntfy-topic')||'';
-  workerSecret=await S.g('pref:worker-secret')||'';
   if(stats.lastCompleteDate){const y=shift(today,-1);if(stats.lastCompleteDate!==today&&stats.lastCompleteDate!==y&&stats.currentStreak!==0){stats.currentStreak=0;await S.s('stats',stats);}}
   dark=await S.g('pref:theme')==='dark';applyDark();
 }
@@ -416,13 +415,13 @@ async function checkComplete(){
   }
 }
 /* NOTIFICATIONS */
-function workerConfigured(){return workerUrl.startsWith('https://')&&workerSecret.length>2;}
+function workerConfigured(){return workerUrl.startsWith('https://');}
 function updateSettBtn(){const b=document.getElementById('settBtn');if(!b)return;b.classList.toggle('notif-on',workerConfigured());}
 async function scheduleNotif(id,title,body,sendAt){
   if(!workerConfigured())return null;
   if(new Date(sendAt)<=new Date())return null;
   try{
-    const r=await fetch(workerUrl+'/schedule',{method:'POST',headers:{'Content-Type':'application/json','X-Secret':workerSecret},body:JSON.stringify({id,title,body,sendAt:new Date(sendAt).toISOString()})});
+    const r=await fetch(workerUrl+'/schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,title,body,sendAt:new Date(sendAt).toISOString()})});
     const d=await r.json();return d.ok?id:null;
   }catch(e){return null;}
 }
@@ -474,8 +473,7 @@ function showSettings(){
     <input class="sett-inp" id="sUrl" placeholder="https://polished-limit-e0a0.bennetbarth06.workers.dev">
     <label class="sett-label">ntfy Topic (was du in der App eingetragen hast)</label>
     <input class="sett-inp" id="sTopic" placeholder="z.B. bennet-planer-xy9z3k">
-    <label class="sett-label">Worker Secret (= API_SECRET aus Cloudflare)</label>
-    <input class="sett-inp" id="sSecret" type="password" placeholder="deinGeheimnis42">
+
     <div class="sett-status" id="sStatus"></div>
     <div class="sett-btns">
       <button class="sett-save" id="sSave">Speichern</button>
@@ -492,20 +490,18 @@ function showSettings(){
   document.getElementById('sSave').onclick=async()=>{
     const u=ov.querySelector('#sUrl').value.trim().replace(/\/$/,'');
     const t=ov.querySelector('#sTopic').value.trim();
-    const s=ov.querySelector('#sSecret').value.trim();
-    if(!u||!s){status('Worker URL und Secret ausfüllen',false);return;}
-    await S.s('pref:worker-url',u);await S.s('pref:ntfy-topic',t);await S.s('pref:worker-secret',s);
-    workerUrl=u;ntfyTopic=t;workerSecret=s;
+    if(!u){status('Worker URL ausfüllen',false);return;}
+    await S.s('pref:worker-url',u);await S.s('pref:ntfy-topic',t);
+    workerUrl=u;ntfyTopic=t;
     updateSettBtn();status('✓ Gespeichert! Test senden zur Bestätigung.',true);
     scheduleAllTodayNotifs();scheduleDailySummary();
   };
   document.getElementById('sTest').onclick=async()=>{
     const u=ov.querySelector('#sUrl').value.trim().replace(/\/$/,'');
-    const s=ov.querySelector('#sSecret').value.trim();
-    if(!u||!s){status('Erst URL + Secret speichern',false);return;}
+    if(!u){status('Erst Worker URL speichern',false);return;}
     status('Sende…',true);
     try{
-      const r=await fetch(u+'/test',{method:'POST',headers:{'X-Secret':s}});
+      const r=await fetch(u+'/test',{method:'POST',headers:{'Content-Type':'application/json'}});
       const d=await r.json();
       if(d.ok)status('✓ Gesendet! ntfy App auf dem Handy prüfen.',true);
       else status('Fehler: '+JSON.stringify(d.error),false);
@@ -744,7 +740,7 @@ async function togChk(t,sc,li){const pr=prog(sc),was=pr[t.id]===true;pr[t.id]=!w
 async function setTime(t,sc,value,li){const pr=prog(sc),was=isDone(t,pr[t.id]);if(value)pr[t.id]=value;else delete pr[t.id];const now=isDone(t,pr[t.id]);li.classList.toggle('done',now);const ti=li.querySelector('.timeinp');if(ti)ti.value=value||'';if(now&&!was){li.classList.add('pop');setTimeout(()=>li.classList.remove('pop'),450);const r=li.getBoundingClientRect();await addPts(t.pts,r.left+34,r.top+10);}else if(!now&&was)await addPts(-t.pts);await saveProg(sc);if(sc==='day'){updateChrome();if(now&&!was)checkComplete();}}
 async function cntChange(t,sc,delta,li,valEl){const pr=prog(sc),was=isDone(t,pr[t.id]);let v=Number(pr[t.id]||0)+delta;if(v<0)v=0;pr[t.id]=v;valEl.innerHTML=(v>=t.target?`<b>${v}</b>`:v)+' / '+t.target;const now=isDone(t,pr[t.id]);li.classList.toggle('done',now);if(now&&!was){li.classList.add('pop');setTimeout(()=>li.classList.remove('pop'),450);const r=li.getBoundingClientRect();await addPts(t.pts,r.left+34,r.top+10);}else if(!now&&was)await addPts(-t.pts);await saveProg(sc);if(sc==='day'){updateChrome();if(now&&!was)checkComplete();}}
 async function rmTask(t,sc){const arr=sc==='day'?cfg.dailyTasks:cfg.weeklyGoals,i=arr.findIndex(x=>x.id===t.id);if(i<0)return;arr.splice(i,1);delete prog(sc)[t.id];await S.s('cfg',cfg);await saveProg(sc);render();}
-async function exportBkp(){try{const keys=['cfg','stats','inbox','events','pref:theme','pref:worker-url','pref:ntfy-topic','pref:worker-secret',...await S.ls('day:'),...await S.ls('week:'),...await S.ls('mgoals:')];const data={};for(const k of keys){const v=await S.g(k);if(v!=null)data[k]=v;}const blob=new Blob([JSON.stringify({_app:'tagesplaner',_date:dk(),data},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`tagesplaner-backup-${dk()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast('💾 Backup gespeichert');}catch(e){toast('⚠️ Backup fehlgeschlagen');}}
+async function exportBkp(){try{const keys=['cfg','stats','inbox','events','pref:theme','pref:worker-url','pref:ntfy-topic',...await S.ls('day:'),...await S.ls('week:'),...await S.ls('mgoals:')];const data={};for(const k of keys){const v=await S.g(k);if(v!=null)data[k]=v;}const blob=new Blob([JSON.stringify({_app:'tagesplaner',_date:dk(),data},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`tagesplaner-backup-${dk()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast('💾 Backup gespeichert');}catch(e){toast('⚠️ Backup fehlgeschlagen');}}
 function importBkp(){const inp=document.createElement('input');inp.type='file';inp.accept='application/json,.json';inp.onchange=async()=>{const file=inp.files&&inp.files[0];if(!file)return;try{const txt=await file.text(),parsed=JSON.parse(txt),data=parsed.data||parsed;if(typeof data!=='object')throw 0;for(const k in data)await S.s(k,data[k]);toast('✅ Backup geladen');setTimeout(()=>location.reload(),750);}catch(e){toast('⚠️ Datei konnte nicht gelesen werden');}};inp.click();}
 let toastTimer;
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2700);}
